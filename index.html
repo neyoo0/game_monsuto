@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>モンスト風ゲーム（壁衝突でHP減）</title>
+<style>
+  html, body { margin:0; padding:0; overflow:hidden; background:#222; height:100%; user-select:none;}
+  #gameCanvas { background:#444; display:block; position:fixed; top:0; left:0; width:100vw; height:100vh; }
+  #ui { position:fixed; top:0; left:0; width:100vw; height:100vh; z-index:50; pointer-events:none;}
+  #titleScreen { position:fixed; top:0; left:0; width:100vw; height:100vh; background:rgba(0,0,0,0.9); display:flex; flex-direction:column; align-items:center; justify-content:center; z-index:100; pointer-events:auto;}
+  #titleScreen h1 { font-size:4em; margin-bottom:60px; color:#fff;}
+  #startBtn { font-size:2.2em; padding:0.9em 2em; border-radius:14px; background:#08f; color:#fff; border:none; cursor:pointer; transition:background 0.3s; margin-bottom:16px; margin-top:40px; display:block; pointer-events:auto;}
+  #startBtn:hover, #backBtn:hover, #gameoverBtn:hover { background:#16c;}
+  #backBtn, #gameoverBtn { font-size:2em; padding:0.7em 2.6em; border-radius:14px; background:#48f; color:#fff; border:none; cursor:pointer; margin:32px auto 0 auto; pointer-events:auto; z-index:2002; display:block;}
+  #gameClearScreen, #gameOverScreen { position:fixed; top:0; left:0; width:100vw; height:100vh; z-index:1000; background:none; display:none; flex-direction:column; align-items:center; justify-content:flex-start; pointer-events:auto;}
+  #gameClearScreen .message, #gameOverScreen .message { font-size:4em; font-weight:bold; background:rgba(0,0,0,0.6); border-radius:16px; color:#fff; padding:32px 80px; margin-bottom:30px; margin-top:120px; text-align:center; pointer-events:none;}
+  #centerText, #stageText, #tutorialTextBox, #countdownBox {
+    position:fixed; left:50%; transform:translate(-50%,-50%); z-index:3001;
+    font-size:2.2em; color:#fff; background:rgba(0,0,0,0.82); padding:24px 54px;
+    border-radius:18px; font-weight:bold; text-align:center; pointer-events:auto; display:none;}
+  #centerText, #stageText { top:200px;}
+  #bossWarningText { position:fixed; left:50%; top:50%; transform:translate(-50%,-50%);
+    color:#ff0;font-size:2.9em;background:rgba(0,0,0,0.93);
+    z-index:3100; border-radius:18px; font-weight:bold; text-align:center; pointer-events:auto; display:none;
+    padding:24px 60px;}
+  #tutorialTextBox{top:200px; font-size:2.1em; padding:32px 48px;}
+  #countdownBox{top:75%; font-size:2em; padding:34px 50px; background:rgba(20,20,20,0.93);}
+  #count { font-size:2.4em; margin-top:18px; color:#0af;}
+  #fadeOverlay, #damageOverlay { position:fixed; top:0; left:0; width:100vw; height:100vh; pointer-events:none;}
+  #fadeOverlay { background:#000; opacity:0; z-index:5000; transition:opacity 0.7s;}
+  #damageOverlay { background:red; opacity:0; z-index:9000; transition:opacity 0.22s;}
+  #playerHPBar, #enemyHPBar { position:fixed; height:32px; border-radius:14px; background:#555; overflow:hidden; font-size:18px; line-height:32px; text-align:center; color:#fff; pointer-events:none; z-index:105; box-shadow:2px 2px 8px rgba(0,0,0,0.25); max-width:350px;}
+  #playerHPBar { left:20px; top:20px; width:240px;}
+  #enemyHPBar { right:20px; top:20px; width:240px;}
+  #playerHPBar > div { height:100%; background:#f33; width:100%; transition:width 0.3s; }
+  #enemyHPBar > div { height:100%; background:#3f3; width:100%; transition:width 0.3s; }
+</style>
+</head>
+<body>
+<canvas id="gameCanvas"></canvas>
+<div id="ui">
+  <div id="titleScreen">
+    <h1>モンスト風ゲーム</h1>
+    <button id="startBtn">スタート</button>
+  </div>
+  <div id="tutorialTextBox"></div>
+  <div id="centerText"></div>
+  <div id="stageText"></div>
+  <div id="bossWarningText"></div>
+  <div id="countdownBox" style="display:none;">
+    <div id="warning" style="font-size:1em;"></div>
+    <div id="count" style="font-size:2.4em; margin-top:18px;"></div>
+  </div>
+  <div id="playerHPBar"><div></div></div>
+  <div id="enemyHPBar"><div></div></div>
+  <div id="fadeOverlay"></div>
+  <div id="damageOverlay"></div>
+  <div id="healItem"></div>
+  <div id="gameClearScreen">
+    <div class="message">ゲームクリア！</div>
+    <button id="backBtn">タイトル画面に戻る</button>
+  </div>
+  <div id="gameOverScreen">
+    <div class="message">ゲームオーバー！</div>
+    <button id="gameoverBtn">タイトル画面に戻る</button>
+  </div>
+</div>
+<script>
+(() => {
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+function resize(){ canvas.width = window.innerWidth; canvas.height = window.innerHeight; }
+window.addEventListener('resize', resize); resize();
+const titleScreen = document.getElementById('titleScreen');
+const startBtn = document.getElementById('startBtn');
+const centerText = document.getElementById('centerText');
+const stageText = document.getElementById('stageText');
+const bossWarningText = document.getElementById('bossWarningText');
+const playerHPBar = document.getElementById('playerHPBar').firstElementChild;
+const enemyHPBar = document.getElementById('enemyHPBar').firstElementChild;
+const countdownBox = document.getElementById('countdownBox');
+const warningBox = document.getElementById('warning');
+const countNum = document.getElementById('count');
+const tutorialTextBox = document.getElementById('tutorialTextBox');
+const fadeOverlay = document.getElementById('fadeOverlay');
+const damageOverlay = document.getElementById('damageOverlay');
+const healItemDiv = document.getElementById('healItem');
+const gameClearScreen = document.getElementById('gameClearScreen');
+const gameOverScreen = document.getElementById('gameOverScreen');
+const backBtn = document.getElementById('backBtn');
+const gameoverBtn = document.getElementById('gameoverBtn');
+
+const PLAYER_RADIUS = 28, PLAYER_MAX_HP = 100, BALL_COLOR = '#ff3300';
+let playerHP = PLAYER_MAX_HP;
+let player = {x: canvas.width/2, y: canvas.height/2, vx:0, vy:0};
+let dragging=false, dragStart=null, dragEnd=null, canShoot=true;
+const ENEMY_RADIUS=32, ENEMY_HP=30;
+const BOSS_RADIUS=ENEMY_RADIUS*5, BOSS_HP=ENEMY_HP*20;
+let enemies = [], healItem=null, healItemActive=false;
+let tutorialMode=false, tutorialLocked=false, tutorialEnemiesKilled=0, tutorialCountdown=0, tutorialInterval=null;
+let gameActive=false, gameClearEffected=false, gameOver=false;
+let hpDecreaseInterval=null, attackInterval=null, bossAttackInterval=null, bossFullhealInterval=null, healItemInterval=null;
+let currentRound=1, bossWarningActive=false, bossEntranceActive=false, bossEntranceProgress=0, bossEntranceShakeTime=0, stageInTransition=false;
+
+function flashRed(){
+  damageOverlay.style.opacity = "0.52";
+  setTimeout(()=>{ damageOverlay.style.opacity = "0"; },150);
+}
+function stagePlayerY(round){
+  if(round===1 || round===2) return Math.min(canvas.height-PLAYER_RADIUS-80, canvas.height/2+100);
+  if(round===3) return canvas.height-PLAYER_RADIUS-90;
+  return canvas.height/2;
+}
+const attentionHTML = `<b>注意事項</b><br>
+・4秒ごとに体力ゲージが減少します<br>
+・本編では4秒ごとに10減る。<br>
+・敵に攻撃された時や壁に連続でぶつかるとHP減少`;
+function respawnPlayer(round){
+  player.x=canvas.width/2;
+  player.y=stagePlayerY(round);
+  player.vx=0; player.vy=0; canShoot=true;
+}
+function showCenterText(msg){ centerText.textContent=msg; centerText.style.display="block"; }
+function showStageText(msg){ stageText.textContent=msg; stageText.style.display="block"; }
+function hideAllScreens(){
+  tutorialTextBox.style.display="none"; centerText.style.display="none"; stageText.style.display="none"; bossWarningText.style.display="none"; countdownBox.style.display="none";
+}
+function startTutorial(){
+  hideAllScreens();
+  tutorialMode=true; tutorialLocked=true; tutorialEnemiesKilled=0; playerHP=PLAYER_MAX_HP;
+  enemies = []; respawnPlayer(0);
+  for(let i=0;i<3;i++){
+    let angle=Math.PI*2*i/3;
+    let ex=canvas.width/2+Math.cos(angle)*200+(Math.random()*40-20);
+    let ey=canvas.height/2+Math.sin(angle)*130+(Math.random()*30-15);
+    enemies.push({x:ex,y:ey,vx:Math.random()*70-35,vy:Math.random()*70-35,r:ENEMY_RADIUS,hp:ENEMY_HP,maxHp:ENEMY_HP,alive:true});
+  }
+  updatePlayerHPBar(); updateEnemyHPBar();
+  tutorialTextBox.innerHTML =
+    `<span style="color:#0af;">操作説明</span><br>
+      ・自分の赤いボールを <b>クリック＆ドラッグ</b><br>引っ張った反対方向に飛ばそう！<br>
+      ・敵にぶつけて倒す練習<br>
+      <br>下の注意事項は5秒後に消えます！`;
+  tutorialTextBox.style.display="block";
+  countdownBox.style.display="block";
+  warningBox.innerHTML='<b>ボールを動かしてみよう！</b>';
+  tutorialCountdown=5; countNum.innerHTML = tutorialCountdown;
+  let tutorialCD = setInterval(()=>{
+    tutorialCountdown--; countNum.innerHTML = tutorialCountdown;
+    if(tutorialCountdown<=0){
+      clearInterval(tutorialCD); countdownBox.style.display="none"; tutorialLocked=false;
+    }
+  },1000);
+  setTimeout(()=>{ tutorialTextBox.style.display="none"; },4000);
+}
+function nextTutorialEvent(){
+  tutorialEnemiesKilled++;
+  if(tutorialEnemiesKilled === 1) {
+    tutorialLocked=true; tutorialCountdown=7;
+    warningBox.innerHTML = attentionHTML;
+    countdownBox.style.display="block";
+    countNum.innerHTML = tutorialCountdown;
+    if(tutorialInterval) clearInterval(tutorialInterval);
+    tutorialInterval = setInterval(() => {
+      tutorialCountdown--;
+      countNum.innerHTML = tutorialCountdown;
+      if(tutorialCountdown <= 0) {
+        clearInterval(tutorialInterval);
+        countdownBox.style.display = "none";
+        tutorialLocked = false;
+      }
+    }, 1000);
+  } else if(tutorialEnemiesKilled === 3) {
+    tutorialLocked = true;
+    hideAllScreens(); showCenterText("ないす！さあ、いくぞ！！");
+    setTimeout(()=>{
+      centerText.style.display="none";
+      fadeOverlay.style.opacity="1";
+      setTimeout(()=>{
+        fadeOverlay.style.opacity="0";
+        setTimeout(()=>{
+          showStageText("1ラウンド");
+          respawnPlayer(1);
+          setTimeout(()=>{
+            stageText.style.display="none"; tutorialMode=false; tutorialLocked=false; startGameMain(1);
+          },2000);
+        },2000);
+      },2000);
+    },4000);
+  }
+}
+function startGameMain(round){
+  clearAllIntervals();
+  gameActive=true; enemies=[]; playerHP=PLAYER_MAX_HP; respawnPlayer(round||1);
+  currentRound=round||1; bossEntranceActive=false; stageInTransition=false; healItem=null; healItemActive=false;
+  if(currentRound<=2){
+    respawnPlayer(currentRound);
+    showStageText(currentRound+"ラウンド");
+    setTimeout(()=>{
+      stageText.style.display="none";
+      for(let i=0;i<5;i++){
+        let angle=Math.PI*2*i/5;
+        let ex=canvas.width/2+Math.cos(angle)*330+(Math.random()*60-30);
+        let ey=canvas.height/2+Math.sin(angle)*220+(Math.random()*80-40);
+        enemies.push({x:ex,y:ey,vx:Math.random()*120-60,vy:Math.random()*120-60,r:ENEMY_RADIUS,hp:ENEMY_HP,maxHp:ENEMY_HP,alive:true});
+      }
+      updatePlayerHPBar(); updateEnemyHPBar();
+      startHPDecrease(); startNormalAttack();
+    },2000);
+  } else if(currentRound===3){
+    respawnPlayer(3);
+    bossWarningText.textContent="危険！ボスが来る";
+    bossWarningText.style.display="block";
+    setTimeout(()=>{
+      bossWarningText.style.display="none"; 
+      bossEntranceActive=true; bossEntranceProgress=0; bossEntranceShakeTime=0;
+      enemies.push({x:canvas.width/2,y:110,vx:0,vy:0,r:BOSS_RADIUS,hp:BOSS_HP,maxHp:BOSS_HP,alive:true,isBoss:true});
+      respawnPlayer(3);
+      updatePlayerHPBar(); updateEnemyHPBar();
+      setTimeout(()=>{
+        bossEntranceActive=false; canvas.style.transform="";
+        startBossAttack(); startBossFullheal(); startHealItem();
+      },3000);
+    },4000);
+  }
+}
+function clearAllIntervals(){
+  if(attackInterval)clearInterval(attackInterval); attackInterval=null;
+  if(bossAttackInterval)clearInterval(bossAttackInterval); bossAttackInterval=null;
+  if(bossFullhealInterval)clearInterval(bossFullhealInterval); bossFullhealInterval=null;
+  if(hpDecreaseInterval)clearInterval(hpDecreaseInterval); hpDecreaseInterval=null;
+  if(healItemInterval)clearInterval(healItemInterval); healItemInterval=null; healItemActive=false; healItem=null;
+}
+function startHPDecrease(){
+  if(hpDecreaseInterval)clearInterval(hpDecreaseInterval);
+  hpDecreaseInterval=setInterval(()=>{ 
+    // HP自然減はフラッシュさせない
+    playerHP-=10; if(playerHP<0)playerHP=0; updatePlayerHPBar();
+  },4000);
+}
+function startNormalAttack(){
+  if(attackInterval)clearInterval(attackInterval);
+  attackInterval=setInterval(()=>{
+    // 本編のみ赤フラッシュ（練習はフラッシュしない）
+    if(!tutorialMode) flashRed();
+    playerHP-=10; if(playerHP<0)playerHP=0; updatePlayerHPBar();
+  },5000);
+}
+function startBossAttack(){
+  if(bossAttackInterval)clearInterval(bossAttackInterval);
+  bossAttackInterval=setInterval(()=>{
+    // 本編のみ赤フラッシュ（練習はフラッシュしない）
+    if(!tutorialMode) flashRed();
+    playerHP-=20; if(playerHP<0)playerHP=0; updatePlayerHPBar();
+  },4000);
+}
+function startBossFullheal(){
+  if(bossFullhealInterval)clearInterval(bossFullhealInterval);
+  bossFullhealInterval=setInterval(()=>{ let boss=enemies.find(e=>e.isBoss); if(boss){boss.hp=boss.maxHp;updateEnemyHPBar();} },5000);
+}
+function startHealItem(){
+  if(healItemInterval)clearInterval(healItemInterval);
+  healItemInterval=setInterval(()=>{ if(!healItemActive){ let x=Math.random()*(canvas.width-120)+60,y=Math.random()*(canvas.height-200)+100; healItem={x:x,y:y,r:32}; healItemActive=true; }},2000);
+}
+function updatePlayerHPBar(){
+  playerHPBar.style.width = `${Math.max(0, Math.min(1, playerHP/PLAYER_MAX_HP)*100)}%`;
+  playerHPBar.textContent = `Player HP: ${Math.floor(playerHP)}`;
+}
+function updateEnemyHPBar(){
+  let sum=0,max=0; enemies.forEach(e=>{ sum+=Math.max(0,e.hp);max+=e.maxHp; });
+  enemyHPBar.style.width = `${Math.max(0, Math.min(1,sum/max)*100)}%`;
+  enemyHPBar.textContent = currentRound===3?"Boss HP:"+Math.floor(sum):"Enemy HP:"+Math.floor(sum);
+}
+function drawPlayer(){ ctx.save(); ctx.beginPath(); ctx.arc(player.x, player.y, PLAYER_RADIUS, 0, Math.PI*2); ctx.fillStyle=BALL_COLOR; ctx.shadowColor='rgba(255,140,0,0.5)'; ctx.shadowBlur=20; ctx.fill(); ctx.closePath(); ctx.restore();}
+function drawArrow(){ if(tutorialLocked) return; if(!dragging||!dragStart||!dragEnd)return; const dx=dragEnd.x-dragStart.x,dy=dragEnd.y-dragStart.y,dist=Math.sqrt(dx*dx+dy*dy); if(dist<10)return; ctx.save(); ctx.strokeStyle='yellow'; ctx.fillStyle='yellow'; ctx.lineWidth=6; ctx.shadowBlur=14; ctx.shadowColor='yellow'; ctx.beginPath(); ctx.moveTo(player.x,player.y); ctx.lineTo(player.x-(dragStart.x-dragEnd.x),player.y-(dragStart.y-dragEnd.y)); ctx.stroke(); const angle=Math.atan2(dragEnd.y-dragStart.y,dragEnd.x-dragStart.x)+Math.PI,ahl=24; const endX=player.x-(dragStart.x-dragEnd.x),endY=player.y-(dragStart.y-dragEnd.y); ctx.beginPath(); ctx.moveTo(endX,endY); ctx.lineTo(endX+ahl*Math.cos(angle-Math.PI/8),endY+ahl*Math.sin(angle-Math.PI/8)); ctx.lineTo(endX+ahl*Math.cos(angle+Math.PI/8),endY+ahl*Math.sin(angle+Math.PI/8)); ctx.closePath(); ctx.fill(); ctx.restore();}
+function drawEnemies(){
+  enemies.forEach(e=>{
+    if(!e.alive)return;
+    ctx.save(); ctx.globalAlpha=1.0; ctx.beginPath(); ctx.arc(e.x,e.y,e.r,0,Math.PI*2);
+    ctx.fillStyle=(e.isBoss)?'#a00':'#08f'; ctx.shadowColor=(e.isBoss)?'red':'white';
+    ctx.shadowBlur=(e.isBoss)?32:15; ctx.fill(); ctx.closePath();
+    const hpw=e.r*2,hph=12; ctx.fillStyle='rgba(0,0,0,0.5)';
+    ctx.fillRect(e.x-hpw/2,e.y-e.r-22,hpw,hph); ctx.fillStyle='#3f3';
+    const hpRatio=Math.max(0,e.hp)/e.maxHp; ctx.fillRect(e.x-hpw/2,e.y-e.r-22,hpw*hpRatio,hph); ctx.globalAlpha=1.0; ctx.restore();
+  });
+}
+function drawHealItem(){
+  if(!healItemActive||!healItem) return;
+  ctx.save(); ctx.beginPath(); ctx.arc(healItem.x, healItem.y, healItem.r, 0, Math.PI*2); ctx.fillStyle="#ffbbbb"; ctx.shadowColor="#fff"; ctx.shadowBlur=16; ctx.fill(); ctx.closePath(); ctx.font=`${healItem.r*1.5}px sans-serif`; ctx.fillStyle="#f44"; ctx.textAlign="center"; ctx.textBaseline="middle"; ctx.fillText("♥", healItem.x, healItem.y); ctx.restore();
+}
+function updateHealItem(){
+  if(currentRound!==3||!healItemActive||!healItem) return;
+  const dx = healItem.x-player.x, dy = healItem.y-player.y, dist = Math.sqrt(dx*dx+dy*dy);
+  if(dist<healItem.r+PLAYER_RADIUS){
+    playerHP = Math.min(PLAYER_MAX_HP, playerHP+50); updatePlayerHPBar(); healItemActive=false; healItem=null;
+  }
+}
+function playerDeath(msg){
+  if(gameOver) return;
+  gameOver=true; gameActive=false; clearAllIntervals();
+  centerText.style.display="none"; stageText.style.display="none"; bossWarningText.style.display="none";
+  gameOverScreen.style.display="flex";
+}
+function updatePlayer(dt){
+  player.x+=player.vx*dt; player.y+=player.vy*dt;
+  let damaged = false;
+  if(player.x-PLAYER_RADIUS<0){player.x=PLAYER_RADIUS;player.vx*=-1; damaged=true;}
+  if(player.x+PLAYER_RADIUS>canvas.width){player.x=canvas.width-PLAYER_RADIUS;player.vx*=-1; damaged=true;}
+  if(player.y-PLAYER_RADIUS<0){player.y=PLAYER_RADIUS;player.vy*=-1; damaged=true;}
+  if(player.y+PLAYER_RADIUS>canvas.height){player.y=canvas.height-PLAYER_RADIUS;player.vy*=-1; damaged=true;}
+  if(damaged){
+    playerHP = Math.max(0,playerHP-1); updatePlayerHPBar();
+  }
+  player.vx*=0.99; player.vy*=0.99;
+  if(Math.abs(player.vx)<0.03&&Math.abs(player.vy)<0.03){player.vx=0;player.vy=0;canShoot=true;}
+  if((gameActive||tutorialMode) && playerHP<=0) playerDeath();
+}
+function playerCollisionToEnemy(){
+  enemies.forEach((e,idx)=>{
+    if(!e.alive)return;
+    const dx=e.x-player.x,dy=e.y-player.y,dist=Math.sqrt(dx*dx+dy*dy);
+    if(dist<e.r+PLAYER_RADIUS&&(player.vx!==0||player.vy!==0)){
+      e.hp-=(e.isBoss?50:10);
+      const repel=e.isBoss?70:30;
+      if(dist>0){const nx=dx/dist,ny=dy/dist;e.x+=nx*repel;e.y+=ny*repel;}
+    }
+  });
+}
+function updateEnemies(dt){
+  enemies.forEach((e,idx)=>{
+    if(!e.alive)return;
+    if(e.isBoss && bossEntranceActive){
+      bossEntranceProgress += dt/3.0; if(bossEntranceProgress>1) bossEntranceProgress=1;
+      e.y = 110 + (canvas.height/2-110)*bossEntranceProgress; bossEntranceShakeTime += dt;
+      if(bossEntranceShakeTime < 3.0){
+        let intensity = 50*(1-bossEntranceProgress);
+        canvas.style.transform = `translate(${Math.random()*intensity-intensity/2}px,${Math.random()*intensity-intensity/2}px)`;
+      }else{ canvas.style.transform = ""; bossEntranceActive=false; e.vx = (Math.random()*2-1)*3200; e.vy = (Math.random()*2-1)*3200; }
+      return;
+    }
+    if(e.isBoss){
+      e.x+=e.vx*dt; e.y+=e.vy*dt;
+      if(e.x-e.r<0){e.x=e.r;e.vx*=-1;}
+      if(e.x+e.r>canvas.width){e.x=canvas.width-e.r;e.vx*=-1;}
+      if(e.y-e.r<0){e.y=e.r;e.vy*=-1;}
+      if(e.y+e.r>canvas.height){e.y=canvas.height-e.r;e.vy*=-1;}
+      if(Math.random()<0.15){
+        e.vx += (Math.random()-0.5)*3200;
+        e.vy += (Math.random()-0.5)*3200;
+        const maxSpeed=4200,speed=Math.sqrt(e.vx*e.vx+e.vy*e.vy);
+        if(speed>maxSpeed){e.vx=(e.vx/speed)*maxSpeed;e.vy=(e.vy/speed)*maxSpeed;}
+      }
+      if(e.hp<=0&&e.alive){
+        e.alive=false; clearAllIntervals();
+        setTimeout(()=>{ centerText.textContent="ゲームクリア！"; centerText.style.display="block"; },300);
+        setTimeout(()=>{ centerText.style.display="none"; gameClearScreen.style.display="flex"; gameActive=false; },2000);
+      }
+      return;
+    }
+    e.x+=e.vx*dt; e.y+=e.vy*dt;
+    if(e.x-e.r<0){e.x=e.r;e.vx*=-1;}
+    if(e.x+e.r>canvas.width){e.x=canvas.width-e.r;e.vx*=-1;}
+    if(e.y-e.r<0){e.y=e.r;e.vy*=-1;}
+    if(e.y+e.r>canvas.height){e.y=canvas.height-e.r;e.vy*=-1;}
+    if(Math.random()<0.02){
+      e.vx+=(Math.random()-0.5)*180;
+      e.vy+=(Math.random()-0.5)*180;
+      const maxSpeed=320,speed=Math.sqrt(e.vx*e.vx+e.vy*e.vy);
+      if(speed>maxSpeed){e.vx=(e.vx/speed)*maxSpeed;e.vy=(e.vy/speed)*maxSpeed;}
+    }
+    if(e.hp<=0&&e.alive){
+      e.alive=false;
+      if(tutorialMode){
+        nextTutorialEvent();
+      }
+      else if(enemies.every(v=>!v.alive) && gameActive && currentRound<3){
+        stageInTransition=true;
+        setTimeout(()=>{
+          stageText.textContent = "次のステージ"; stageText.style.display="block";
+          setTimeout(()=>{
+            stageText.style.display="none"; currentRound++; gameActive=false; startGameMain(currentRound); stageInTransition=false;
+          },2000);
+        },300);
+      }
+    }
+  });
+}
+canvas.addEventListener('mousedown', e=>{
+  if((!gameActive&&!tutorialMode)||tutorialLocked||gameOver) return;
+  const rect=canvas.getBoundingClientRect();
+  const mx = (e.clientX - rect.left) * (canvas.width / rect.width);
+  const my = (e.clientY - rect.top) * (canvas.height / rect.height);
+  const dx=mx-player.x,dy=my-player.y;
+  if(dx*dx+dy*dy<=PLAYER_RADIUS*PLAYER_RADIUS){ 
+    dragging=true; dragStart={x:mx,y:my}; dragEnd={x:mx,y:my}; 
+  }
+});
+canvas.addEventListener('mousemove', e=>{
+  if(dragging){ const rect=canvas.getBoundingClientRect();
+    const mx = (e.clientX - rect.left) * (canvas.width / rect.width);
+    const my = (e.clientY - rect.top) * (canvas.height / rect.height);
+    dragEnd={x:mx,y:my}; }
+});
+canvas.addEventListener('mouseup', e=>{
+  if(dragging&&!tutorialLocked&&!gameOver&&(gameActive||tutorialMode)){
+    dragging=false;
+    const dx=dragEnd.x-dragStart.x,dy=dragEnd.y-dragStart.y,dist=Math.sqrt(dx*dx+dy*dy);
+    if(dist>=12){
+      let speed=Math.min(dist*1000,100000),tx=player.x-(dragStart.x-dragEnd.x),ty=player.y-(dragStart.y-dragEnd.y),angle=Math.atan2(ty-player.y,tx-player.x);
+      player.vx=Math.cos(angle)*speed/38; player.vy=Math.sin(angle)*speed/38; canShoot=false;
+    }
+  }
+  dragStart=null; dragEnd=null;
+});
+['touchstart','touchmove','touchend'].forEach(eventName => {
+  canvas.addEventListener(eventName, e=>{
+    if((!gameActive&&!tutorialMode)||tutorialLocked||gameOver) return;
+    const rect=canvas.getBoundingClientRect();
+    if(eventName==="touchstart"){
+      const touch=e.touches[0];
+      const mx = (touch.clientX - rect.left) * (canvas.width / rect.width);
+      const my = (touch.clientY - rect.top) * (canvas.height / rect.height);
+      const dx=mx-player.x,dy=my-player.y;
+      if(dx*dx+dy*dy<=PLAYER_RADIUS*PLAYER_RADIUS){ dragging=true; dragStart=dragEnd={x:mx,y:my}; }
+    }else if(eventName==="touchmove"&&dragging){
+      const touch=e.touches[0];
+      const mx = (touch.clientX - rect.left) * (canvas.width / rect.width);
+      const my = (touch.clientY - rect.top) * (canvas.height / rect.height);
+      dragEnd={x:mx,y:my}; e.preventDefault();
+    }else if(eventName==="touchend"&&dragging){
+      dragging=false;
+      const dx=dragEnd.x-dragStart.x,dy=dragEnd.y-dragStart.y,dist=Math.sqrt(dx*dx+dy*dy);
+      if(dist>=12){
+        let speed=Math.min(dist*1000,100000),tx=player.x-(dragStart.x-dragEnd.x),ty=player.y-(dragStart.y-dragEnd.y),angle=Math.atan2(ty-player.y,tx-player.x);
+        player.vx=Math.cos(angle)*speed/38; player.vy=Math.sin(angle)*speed/38; canShoot=false;
+      }
+      dragStart=null; dragEnd=null; e.preventDefault();
+    }
+  },{passive:false});
+});
+backBtn.addEventListener('click', ()=>{ gameClearScreen.style.display="none"; titleScreen.style.display="flex"; fadeOverlay.style.opacity="0"; gameActive=false; gameOver=false; currentRound=1; });
+gameoverBtn.addEventListener('click', ()=>{ gameOverScreen.style.display="none"; titleScreen.style.display="flex"; fadeOverlay.style.opacity="0"; gameActive=false; gameOver=false; currentRound=1; });
+startBtn.addEventListener('click', ()=>{ titleScreen.style.display="none"; gameClearScreen.style.display="none"; gameOverScreen.style.display="none"; fadeOverlay.style.opacity="0"; startTutorial(); });
+
+function drawArrow(){ if(tutorialLocked) return; if(!dragging||!dragStart||!dragEnd)return; const dx=dragEnd.x-dragStart.x,dy=dragEnd.y-dragStart.y,dist=Math.sqrt(dx*dx+dy*dy); if(dist<10)return; ctx.save(); ctx.strokeStyle='yellow'; ctx.fillStyle='yellow'; ctx.lineWidth=6; ctx.shadowBlur=14; ctx.shadowColor='yellow'; ctx.beginPath(); ctx.moveTo(player.x,player.y); ctx.lineTo(player.x-(dragStart.x-dragEnd.x),player.y-(dragStart.y-dragEnd.y)); ctx.stroke(); const angle=Math.atan2(dragEnd.y-dragStart.y,dragEnd.x-dragStart.x)+Math.PI,ahl=24; const endX=player.x-(dragStart.x-dragEnd.x),endY=player.y-(dragStart.y-dragEnd.y); ctx.beginPath(); ctx.moveTo(endX,endY); ctx.lineTo(endX+ahl*Math.cos(angle-Math.PI/8),endY+ahl*Math.sin(angle-Math.PI/8)); ctx.lineTo(endX+ahl*Math.cos(angle+Math.PI/8),endY+ahl*Math.sin(angle+Math.PI/8)); ctx.closePath(); ctx.fill(); ctx.restore();}
+function gameLoop(ts){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  ctx.save(); drawPlayer(); drawEnemies(); drawHealItem(); if(!tutorialLocked)drawArrow(); ctx.restore();
+  updateHealItem();
+  if(gameActive||tutorialMode){
+    if(!tutorialLocked){ updatePlayer(16/1000); playerCollisionToEnemy(); }
+    updateEnemies(16/1000); 
+    updateEnemyHPBar(); updatePlayerHPBar();
+  }
+  requestAnimationFrame(gameLoop);
+}
+function drawHealItem(){
+  if(!healItemActive||!healItem) return;
+  ctx.save(); ctx.beginPath(); ctx.arc(healItem.x, healItem.y, healItem.r, 0, Math.PI*2); ctx.fillStyle="#ffbbbb"; ctx.shadowColor="#fff"; ctx.shadowBlur=16; ctx.fill(); ctx.closePath(); ctx.font=`${healItem.r*1.5}px sans-serif`; ctx.fillStyle="#f44"; ctx.textAlign="center"; ctx.textBaseline="middle"; ctx.fillText("♥", healItem.x, healItem.y); ctx.restore();
+}
+function drawEnemies(){
+  enemies.forEach(e=>{
+    if(!e.alive)return;
+    ctx.save(); ctx.globalAlpha=1.0; ctx.beginPath(); ctx.arc(e.x,e.y,e.r,0,Math.PI*2);
+    ctx.fillStyle=(e.isBoss)?'#a00':'#08f'; ctx.shadowColor=(e.isBoss)?'red':'white';
+    ctx.shadowBlur=(e.isBoss)?32:15; ctx.fill(); ctx.closePath();
+    const hpw=e.r*2,hph=12; ctx.fillStyle='rgba(0,0,0,0.5)';
+    ctx.fillRect(e.x-hpw/2,e.y-e.r-22,hpw,hph); ctx.fillStyle='#3f3';
+    const hpRatio=Math.max(0,e.hp)/e.maxHp; ctx.fillRect(e.x-hpw/2,e.y-e.r-22,hpw*hpRatio,hph); ctx.globalAlpha=1.0; ctx.restore();
+  });
+}
+updatePlayerHPBar(); updateEnemyHPBar();
+requestAnimationFrame(gameLoop);
+})();
+</script>
+</body>
+</html>
